@@ -1,0 +1,6 @@
+{
+  "name": "Apollo Tracker Pro",
+  "description": "A shift tracking application for employees to manage their work schedule, overtime, and backup data.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
