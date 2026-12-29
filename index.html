@@ -2,8 +2,11 @@
 <html lang="ml">
 <head>
     <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes, viewport-fit=auto">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes, viewport-fit=cover">
+    <meta name="theme-color" content="#ffffff">
     <title>Apollo Tracker Pro · Swipe Months</title>
+    <link rel="icon" type="image/png" href="/icon.png">
+    <link rel="apple-touch-icon" href="/icon.png">
 
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -59,7 +62,7 @@
 
     <header class="bg-white p-4 shadow-sm flex justify-between items-center sticky top-0 z-40">
         <div class="flex items-center gap-2">
-            <div class="w-9 h-9 bg-theme-600 rounded-lg text-white flex items-center justify-center font-black text-xl shadow-lg">A</div>
+            <img src="/icon.png" alt="Apollo Tyres" class="w-9 h-9 rounded-lg shadow-lg object-cover">
             <div>
                 <h1 class="font-extrabold text-gray-800 leading-none">Apollo Tyres</h1>
                 <p class="text-xs text-gray-400 font-bold uppercase tracking-tighter">shift marker</p>
@@ -170,6 +173,18 @@
             <div class="flex gap-2">
                 <button onclick="deleteEntry()" class="w-1/4 text-red-400 font-bold text-sm">Clear</button>
                 <button onclick="saveAttendance()" class="w-3/4 py-3 bg-theme-600 text-white rounded-xl font-black shadow-lg">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="exitModal" class="modal px-4">
+        <div class="bg-white w-full max-w-xs rounded-3xl p-6 shadow-2xl text-center">
+            <div class="w-12 h-12 bg-red-50 text-theme-600 rounded-2xl flex items-center justify-center mx-auto mb-3 text-2xl font-black">!</div>
+            <h3 class="font-black text-lg text-gray-800 mb-1">ആപ്പ് ക്ലോസ് ചെയ്യണോ?</h3>
+            <p class="text-xs text-gray-500 font-medium mb-5">ആപ്പിൽ നിന്ന് പുറത്തുകടക്കാൻ OK അമർത്തുക.</p>
+            <div class="flex gap-2">
+                <button onclick="closeModal('exitModal')" class="w-1/2 py-3 bg-gray-100 text-gray-600 rounded-xl font-bold text-sm">Cancel</button>
+                <button onclick="confirmExitApp()" class="w-1/2 py-3 bg-theme-600 text-white rounded-xl font-black text-sm shadow-lg">OK</button>
             </div>
         </div>
     </div>
@@ -355,6 +370,42 @@
 
         function openSettings() { document.getElementById('settingsModal').classList.add('active'); }
         function closeModal(id) { document.getElementById(id).classList.remove('active'); }
+
+        function handleAndroidBack() {
+            const exitModal = document.getElementById('exitModal');
+            const settingsModal = document.getElementById('settingsModal');
+            const dayModal = document.getElementById('dayModal');
+
+            if (exitModal && exitModal.classList.contains('active')) {
+                closeModal('exitModal');
+                return 'handled';
+            }
+            if (settingsModal && settingsModal.classList.contains('active')) {
+                closeModal('settingsModal');
+                const botMenu = document.getElementById('botMenu');
+                if (botMenu) botMenu.classList.add('hidden');
+                return 'handled';
+            }
+            if (dayModal && dayModal.classList.contains('active')) {
+                closeModal('dayModal');
+                return 'handled';
+            }
+            if (exitModal) {
+                exitModal.classList.add('active');
+                return 'handled';
+            }
+            return 'no_handler';
+        }
+        window.handleAndroidBack = handleAndroidBack;
+
+        function confirmExitApp() {
+            if (window.AndroidApp && typeof window.AndroidApp.exitApp === 'function') {
+                window.AndroidApp.exitApp();
+            } else {
+                closeModal('exitModal');
+                window.close();
+            }
+        }
 
         (function initSwipe() {
             let touchStartX = 0;

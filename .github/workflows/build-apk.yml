@@ -35,6 +35,134 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Configure custom app icon
+        run: |
+          if ! command -v convert >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y imagemagick
+          fi
+
+          RES_DIR="android/app/src/main/res"
+          declare -A ICON_SIZES=( ["mdpi"]=48 ["hdpi"]=72 ["xhdpi"]=96 ["xxhdpi"]=144 ["xxxhdpi"]=192 )
+          declare -A FG_SIZES=( ["mdpi"]=108 ["hdpi"]=162 ["xhdpi"]=216 ["xxhdpi"]=324 ["xxxhdpi"]=432 )
+
+          for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            SIZE=${ICON_SIZES[$density]}
+            HALF=$((SIZE / 2))
+            FG=${FG_SIZES[$density]}
+            mkdir -p "$RES_DIR/mipmap-$density"
+            convert assets/app-icon.png -resize "${SIZE}x${SIZE}" "$RES_DIR/mipmap-$density/ic_launcher.png"
+            convert assets/app-icon.png -resize "${SIZE}x${SIZE}" -alpha set \( +clone -threshold -1 -negate -fill white -draw "circle ${HALF},${HALF} ${HALF},0" \) -compose CopyOpacity -composite "$RES_DIR/mipmap-$density/ic_launcher_round.png"
+            convert assets/app-icon.png -resize "${FG}x${FG}" "$RES_DIR/mipmap-$density/ic_launcher_foreground.png"
+          done
+
+          cat << 'EOF' > "$RES_DIR/values/ic_launcher_background.xml"
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#E11D48</color>
+          </resources>
+          EOF
+
+      - name: Configure status bar, insets, and Android back button
+        run: |
+          cat << 'EOF' > android/app/src/main/res/values/styles.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">
+                  <item name="colorPrimary">@color/colorPrimary</item>
+                  <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
+                  <item name="colorAccent">@color/colorAccent</item>
+              </style>
+
+              <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.Light.NoActionBar">
+                  <item name="windowActionBar">false</item>
+                  <item name="windowNoTitle">true</item>
+                  <item name="android:background">@null</item>
+                  <item name="android:statusBarColor">#FFFFFF</item>
+                  <item name="android:windowLightStatusBar">true</item>
+              </style>
+
+              <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+                  <item name="android:background">@drawable/splash</item>
+              </style>
+          </resources>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/java/com/apollotracker/pro/MainActivity.java
+          package com.apollotracker.pro;
+
+          import android.graphics.Color;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.webkit.JavascriptInterface;
+          import androidx.activity.OnBackPressedCallback;
+          import androidx.core.graphics.Insets;
+          import androidx.core.view.ViewCompat;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+                  getWindow().setStatusBarColor(Color.WHITE);
+                  getWindow().setNavigationBarColor(Color.parseColor("#F3F4F6"));
+
+                  View rootView = findViewById(android.R.id.content);
+                  if (rootView != null) {
+                      rootView.setBackgroundColor(Color.WHITE);
+                      ViewCompat.setOnApplyWindowInsetsListener(rootView, (v, windowInsets) -> {
+                          Insets insets = windowInsets.getInsets(
+                              WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+                          );
+                          v.setPadding(insets.left, insets.top, insets.right, insets.bottom);
+                          return WindowInsetsCompat.CONSUMED;
+                      });
+                      ViewCompat.requestApplyInsets(rootView);
+                  }
+
+                  WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(
+                      getWindow(),
+                      getWindow().getDecorView()
+                  );
+                  if (controller != null) {
+                      controller.setAppearanceLightStatusBars(true);
+                      controller.setAppearanceLightNavigationBars(true);
+                  }
+
+                  if (getBridge() != null && getBridge().getWebView() != null) {
+                      getBridge().getWebView().addJavascriptInterface(new Object() {
+                          @JavascriptInterface
+                          public void exitApp() {
+                              runOnUiThread(() -> finishAffinity());
+                          }
+                      }, "AndroidApp");
+                  }
+
+                  getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+                      @Override
+                      public void handleOnBackPressed() {
+                          if (getBridge() != null && getBridge().getWebView() != null) {
+                              getBridge().getWebView().evaluateJavascript(
+                                  "(function(){ return (typeof window.handleAndroidBack === 'function') ? window.handleAndroidBack() : 'no_handler'; })()",
+                                  value -> {
+                                      if ("\"no_handler\"".equals(value) || "null".equals(value)) {
+                                          finishAffinity();
+                                      }
+                                  }
+                              );
+                          } else {
+                              finishAffinity();
+                          }
+                      }
+                  });
+              }
+          }
+          EOF
+
       - name: Accept Android SDK licenses
         run: |
           if [ -d "$ANDROID_HOME/cmdline-tools/latest/bin" ]; then
