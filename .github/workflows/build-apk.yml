@@ -1,8 +1,13 @@
-name: Build Android APK
+name: Build Release Android APK
 
 on:
   push:
+    tags-ignore:
+      - 'v*'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -22,6 +27,37 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+
+      - name: Compute release version
+        run: |
+          BASE_VERSION=$(node -p "const p=require('./package.json').version.split('.'); (p[0]||'1')+'.'+(p[1]||'0')")
+          VERSION_CODE="${{ github.run_number }}"
+          VERSION_NAME="${BASE_VERSION}.${VERSION_CODE}"
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=v${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "Building release v${VERSION_NAME} (versionCode ${VERSION_CODE})"
+
+      - name: Inject app metadata into index.html
+        env:
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            let html = fs.readFileSync("index.html", "utf8");
+            const meta = {
+              version: process.env.VERSION_NAME,
+              versionCode: Number(process.env.VERSION_CODE),
+              repo: process.env.GITHUB_REPO || ""
+            };
+            const replacement = `window.__APP_META__ = ${JSON.stringify(meta)};`;
+            if (/window\.__APP_META__\s*=\s*\{[^}]*\};/.test(html)) {
+              html = html.replace(/window\.__APP_META__\s*=\s*\{[^}]*\};/, replacement);
+            } else {
+              html = html.replace("<script>", `<script>\n        ${replacement}`);
+            }
+            fs.writeFileSync("index.html", html, "utf8");
+          '
 
       - name: Install dependencies
         run: npm install
@@ -62,7 +98,34 @@ jobs:
           </resources>
           EOF
 
-      - name: Configure status bar, insets, and Android back button
+      - name: Configure AndroidManifest permissions and FileProvider paths
+        run: |
+          mkdir -p android/app/src/main/res/xml
+          cat << 'EOF' > android/app/src/main/res/xml/file_paths.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths xmlns:android="http://schemas.android.com/apk/res/android">
+              <external-path name="my_images" path="." />
+              <cache-path name="my_cache_images" path="." />
+              <cache-path name="updates" path="updates/" />
+              <files-path name="files" path="." />
+          </paths>
+          EOF
+
+          python3 - << 'EOF'
+          from pathlib import Path
+          manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+          content = manifest_path.read_text(encoding="utf-8")
+          for perm in [
+              "android.permission.INTERNET",
+              "android.permission.REQUEST_INSTALL_PACKAGES",
+          ]:
+              tag = f'<uses-permission android:name="{perm}" />'
+              if perm not in content:
+                  content = content.replace("</manifest>", f"    {tag}\n</manifest>")
+          manifest_path.write_text(content, encoding="utf-8")
+          EOF
+
+      - name: Configure status bar, insets, back button, and direct GitHub updater
         run: |
           cat << 'EOF' > android/app/src/main/res/values/styles.xml
           <?xml version="1.0" encoding="utf-8"?>
@@ -90,19 +153,38 @@ jobs:
           cat << 'EOF' > android/app/src/main/java/com/apollotracker/pro/MainActivity.java
           package com.apollotracker.pro;
 
+          import android.content.Intent;
+          import android.content.pm.PackageInfo;
           import android.graphics.Color;
+          import android.net.Uri;
+          import android.os.Build;
           import android.os.Bundle;
+          import android.provider.Settings;
           import android.view.View;
           import android.webkit.JavascriptInterface;
           import androidx.activity.OnBackPressedCallback;
+          import androidx.core.content.FileProvider;
           import androidx.core.graphics.Insets;
           import androidx.core.view.ViewCompat;
           import androidx.core.view.WindowCompat;
           import androidx.core.view.WindowInsetsCompat;
           import androidx.core.view.WindowInsetsControllerCompat;
           import com.getcapacitor.BridgeActivity;
+          import java.io.BufferedInputStream;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.util.Locale;
+          import java.util.concurrent.atomic.AtomicBoolean;
+          import org.json.JSONObject;
 
           public class MainActivity extends BridgeActivity {
+              private final AtomicBoolean isDownloadingUpdate = new AtomicBoolean(false);
+              private File pendingApkFile = null;
+              private boolean awaitingInstallPermission = false;
+
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
@@ -134,12 +216,7 @@ jobs:
                   }
 
                   if (getBridge() != null && getBridge().getWebView() != null) {
-                      getBridge().getWebView().addJavascriptInterface(new Object() {
-                          @JavascriptInterface
-                          public void exitApp() {
-                              runOnUiThread(() -> finishAffinity());
-                          }
-                      }, "AndroidApp");
+                      getBridge().getWebView().addJavascriptInterface(new AndroidAppBridge(), "AndroidApp");
                   }
 
                   getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -160,7 +237,312 @@ jobs:
                       }
                   });
               }
+
+              @Override
+              public void onResume() {
+                  super.onResume();
+                  if (awaitingInstallPermission && pendingApkFile != null) {
+                      awaitingInstallPermission = false;
+                      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls()) {
+                          launchApkInstaller(pendingApkFile);
+                      } else {
+                          notifyUpdateError("ഇൻസ്റ്റാൾ അനുമതി നൽകാത്തതിനാൽ അപ്ഡേറ്റ് ചെയ്യാൻ കഴിഞ്ഞില്ല.");
+                      }
+                  }
+              }
+
+              private boolean isAllowedGithubUrl(URL url) {
+                  if (url == null) return false;
+                  String protocol = url.getProtocol() == null ? "" : url.getProtocol().toLowerCase(Locale.ROOT);
+                  String host = url.getHost() == null ? "" : url.getHost().toLowerCase(Locale.ROOT);
+                  boolean allowedHost = host.equals("github.com") || host.endsWith(".githubusercontent.com");
+                  return protocol.equals("https") && allowedHost;
+              }
+
+              private void postJs(String script) {
+                  runOnUiThread(() -> {
+                      if (getBridge() != null && getBridge().getWebView() != null) {
+                          getBridge().getWebView().evaluateJavascript(script, null);
+                      }
+                  });
+              }
+
+              private void notifyUpdateProgress(int percent, String text) {
+                  postJs("if(typeof window.onUpdateProgress==='function'){window.onUpdateProgress(" + percent + "," + JSONObject.quote(text) + ");}");
+              }
+
+              private void notifyUpdateReady(String message) {
+                  postJs("if(typeof window.onUpdateReady==='function'){window.onUpdateReady(" + JSONObject.quote(message) + ");}");
+              }
+
+              private void notifyUpdateError(String message) {
+                  postJs("if(typeof window.onUpdateError==='function'){window.onUpdateError(" + JSONObject.quote(message) + ");}");
+              }
+
+              private void installApkOrRequestPermission(File apkFile) {
+                  runOnUiThread(() -> {
+                      pendingApkFile = apkFile;
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+                          awaitingInstallPermission = true;
+                          notifyUpdateReady("അപ്ഡേറ്റ് ഇൻസ്റ്റാൾ ചെയ്യാൻ 'Allow from this source' ഓൺ ചെയ്യുക.");
+                          try {
+                              Intent permIntent = new Intent(
+                                  Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                  Uri.parse("package:" + getPackageName())
+                              );
+                              startActivity(permIntent);
+                          } catch (Exception e) {
+                              awaitingInstallPermission = false;
+                              notifyUpdateError("ഇൻസ്റ്റാൾ അനുമതി പേജ് തുറക്കാൻ കഴിഞ്ഞില്ല.");
+                          }
+                          return;
+                      }
+                      launchApkInstaller(apkFile);
+                  });
+              }
+
+              private void launchApkInstaller(File apkFile) {
+                  try {
+                      Uri apkUri = FileProvider.getUriForFile(
+                          this,
+                          getPackageName() + ".fileprovider",
+                          apkFile
+                      );
+                      Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                      installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                      installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                      startActivity(installIntent);
+                      notifyUpdateReady("ഇൻസ്റ്റാളർ തുറന്നു — Update അമർത്തുക.");
+                  } catch (Exception e) {
+                      notifyUpdateError("APK ഇൻസ്റ്റാളർ തുറക്കാൻ കഴിഞ്ഞില്ല.");
+                  }
+              }
+
+              private class AndroidAppBridge {
+                  @JavascriptInterface
+                  public void exitApp() {
+                      runOnUiThread(() -> finishAffinity());
+                  }
+
+                  @JavascriptInterface
+                  public String getAppVersionName() {
+                      try {
+                          PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                          return info.versionName != null ? info.versionName : "1.0.0";
+                      } catch (Exception e) {
+                          return "1.0.0";
+                      }
+                  }
+
+                  @JavascriptInterface
+                  public long getAppVersionCode() {
+                      try {
+                          PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                              return info.getLongVersionCode();
+                          }
+                          return info.versionCode;
+                      } catch (Exception e) {
+                          return 1;
+                      }
+                  }
+
+                  @JavascriptInterface
+                  public void downloadAndInstallUpdate(String apkUrl, String versionName) {
+                      if (!isDownloadingUpdate.compareAndSet(false, true)) {
+                          return;
+                      }
+                      new Thread(() -> {
+                          HttpURLConnection conn = null;
+                          try {
+                              URL currentUrl = new URL(apkUrl);
+                              if (!isAllowedGithubUrl(currentUrl)) {
+                                  notifyUpdateError("സുരക്ഷിതമല്ലാത്ത ഡൗൺലോഡ് ലിങ്ക്.");
+                                  return;
+                              }
+
+                              int redirects = 0;
+                              boolean gotOk = false;
+                              while (redirects < 6) {
+                                  conn = (HttpURLConnection) currentUrl.openConnection();
+                                  conn.setInstanceFollowRedirects(false);
+                                  conn.setConnectTimeout(20000);
+                                  conn.setReadTimeout(30000);
+                                  conn.setRequestProperty("User-Agent", "ApolloTrackerPro-Updater");
+                                  conn.connect();
+
+                                  int code = conn.getResponseCode();
+                                  if (code == HttpURLConnection.HTTP_MOVED_PERM
+                                      || code == HttpURLConnection.HTTP_MOVED_TEMP
+                                      || code == HttpURLConnection.HTTP_SEE_OTHER
+                                      || code == 307
+                                      || code == 308) {
+                                      String location = conn.getHeaderField("Location");
+                                      conn.disconnect();
+                                      if (location == null || location.isEmpty()) {
+                                          notifyUpdateError("ഡൗൺലോഡ് റീഡയറക്ട് പരാജയപ്പെട്ടു.");
+                                          return;
+                                      }
+                                      URL nextUrl = new URL(currentUrl, location);
+                                      if (!isAllowedGithubUrl(nextUrl)) {
+                                          notifyUpdateError("അനുവദനീയമല്ലാത്ത റീഡയറക്ട് ലിങ്ക്.");
+                                          return;
+                                      }
+                                      currentUrl = nextUrl;
+                                      redirects++;
+                                      continue;
+                                  }
+
+                                  if (code != HttpURLConnection.HTTP_OK) {
+                                      notifyUpdateError("ഡൗൺലോഡ് പരാജയപ്പെട്ടു (HTTP " + code + ").");
+                                      return;
+                                  }
+                                  gotOk = true;
+                                  break;
+                              }
+
+                              if (!gotOk || conn == null) {
+                                  notifyUpdateError("ഡൗൺലോഡ് ആരംഭിക്കാൻ കഴിഞ്ഞില്ല.");
+                                  return;
+                              }
+
+                              File updateDir = new File(getCacheDir(), "updates");
+                              if (!updateDir.exists() && !updateDir.mkdirs()) {
+                                  notifyUpdateError("അപ്ഡേറ്റ് ഫോൾഡർ തയ്യാറാക്കാൻ കഴിഞ്ഞില്ല.");
+                                  return;
+                              }
+                              File apkFile = new File(updateDir, "Apollo-Tracker-Pro.apk");
+                              if (apkFile.exists()) {
+                                  apkFile.delete();
+                              }
+
+                              long contentLength = conn.getContentLengthLong();
+                              long totalRead = 0;
+                              int lastPercent = -1;
+
+                              try (InputStream in = new BufferedInputStream(conn.getInputStream());
+                                   FileOutputStream out = new FileOutputStream(apkFile)) {
+                                  byte[] buffer = new byte[16384];
+                                  int read;
+                                  while ((read = in.read(buffer)) != -1) {
+                                      out.write(buffer, 0, read);
+                                      totalRead += read;
+                                      if (contentLength > 0) {
+                                          int percent = (int) ((totalRead * 100L) / contentLength);
+                                          if (percent != lastPercent) {
+                                              lastPercent = percent;
+                                              notifyUpdateProgress(percent, "ഡൗൺലോഡ് ചെയ്യുന്നു... " + percent + "%");
+                                          }
+                                      } else {
+                                          int kb = (int) (totalRead / 1024L);
+                                          notifyUpdateProgress(50, "ഡൗൺലോഡ് ചെയ്യുന്നു... " + kb + " KB");
+                                      }
+                                  }
+                                  out.flush();
+                              }
+
+                              if (!apkFile.exists() || apkFile.length() == 0) {
+                                  notifyUpdateError("ഡൗൺലോഡ് ചെയ്ത APK ഫയൽ ശൂന്യമാണ്.");
+                                  return;
+                              }
+
+                              notifyUpdateProgress(100, "ഡൗൺലോഡ് പൂർത്തിയായി!");
+                              installApkOrRequestPermission(apkFile);
+                          } catch (Exception e) {
+                              notifyUpdateError("ഡൗൺലോഡ് പിശക് — ഇന്റർനെറ്റ് പരിശോധിക്കുക.");
+                          } finally {
+                              if (conn != null) conn.disconnect();
+                              isDownloadingUpdate.set(false);
+                          }
+                      }).start();
+                  }
+              }
           }
+          EOF
+
+      - name: Prepare release signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          STORE_PATH="$GITHUB_WORKSPACE/android/app/release.keystore"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "$STORE_PATH"
+            echo "RELEASE_STORE_FILE=$STORE_PATH" >> "$GITHUB_ENV"
+            echo "RELEASE_STORE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+            echo "Using repository release signing keystore."
+          else
+            echo "::warning::Signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) are not set. Generating a temporary release keystore. Add these secrets in GitHub Settings so future APK updates can install over older versions without uninstalling."
+            TEMP_PASS="apollo_temp_release_key"
+            keytool -genkeypair -v \
+              -keystore "$STORE_PATH" \
+              -alias apollo_release \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$TEMP_PASS" \
+              -keypass "$TEMP_PASS" \
+              -dname "CN=Apollo Tracker Pro, OU=Mobile, O=Apollo, L=Kerala, S=KL, C=IN"
+            echo "RELEASE_STORE_FILE=$STORE_PATH" >> "$GITHUB_ENV"
+            echo "RELEASE_STORE_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_ALIAS=apollo_release" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
+          fi
+
+      - name: Configure release build and version in Gradle
+        run: |
+          python3 - << 'EOF'
+          import os, re
+          from pathlib import Path
+
+          gradle_path = Path("android/app/build.gradle")
+          content = gradle_path.read_text(encoding="utf-8")
+
+          version_code = os.environ["VERSION_CODE"]
+          version_name = os.environ["VERSION_NAME"]
+
+          content = re.sub(r'versionCode\s+\d+', f'versionCode {version_code}', content, count=1)
+          content = re.sub(r'versionName\s+"[^"]*"', f'versionName "{version_name}"', content, count=1)
+
+          signing_block = """    signingConfigs {
+                  release {
+                      storeFile file(System.getenv("RELEASE_STORE_FILE"))
+                      storePassword System.getenv("RELEASE_STORE_PASSWORD")
+                      keyAlias System.getenv("RELEASE_KEY_ALIAS")
+                      keyPassword System.getenv("RELEASE_KEY_PASSWORD")
+                      enableV1Signing true
+                      enableV2Signing true
+                  }
+              }
+          """
+
+          # First inject signingConfig & debuggable false inside buildTypes { release { ... } }
+          content, replaced = re.subn(
+              r'(buildTypes\s*\{[\s\S]*?\brelease\s*\{)',
+              r'\1\n            signingConfig signingConfigs.release\n            debuggable false',
+              content,
+              count=1
+          )
+          if replaced == 0:
+              raise RuntimeError("Could not locate buildTypes.release block in android/app/build.gradle")
+
+          # Then add signingConfigs block right before buildTypes { ... }
+          if "signingConfigs {" not in content:
+              content, sc_replaced = re.subn(
+                  r'(\n\s*buildTypes\s*\{)',
+                  "\n" + signing_block + r'\1',
+                  content,
+                  count=1
+              )
+              if sc_replaced == 0:
+                  raise RuntimeError("Could not locate buildTypes block in android/app/build.gradle")
+
+          gradle_path.write_text(content, encoding="utf-8")
+          print("Updated android/app/build.gradle successfully.")
           EOF
 
       - name: Accept Android SDK licenses
@@ -169,18 +551,33 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Build Debug APK
+      - name: Build Signed Release APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease
 
-      - name: Rename APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk Apollo-Tracker-Pro.apk
+      - name: Rename Release APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk Apollo-Tracker-Pro.apk
 
-      - name: Upload APK Artifact
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Apollo-Tracker-Pro-APK
+          name: Apollo-Tracker-Pro-Release-APK
           path: Apollo-Tracker-Pro.apk
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          COMMIT_MSG="$(git log -1 --pretty=%s)"
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" Apollo-Tracker-Pro.apk --clobber
+          else
+            gh release create "${RELEASE_TAG}" Apollo-Tracker-Pro.apk \
+              --target "${{ github.sha }}" \
+              --title "Apollo Tracker Pro ${RELEASE_TAG}" \
+              --notes "${COMMIT_MSG}" \
+              --latest
+          fi

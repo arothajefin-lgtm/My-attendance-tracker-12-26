@@ -147,6 +147,17 @@
                 <p class="text-[8px] text-gray-400 mt-2 italic">നിങ്ങളുടെ പഴയ ബാക്കപ്പ് ഫയൽ ഇവിടെ അപ്‌ലോഡ് ചെയ്യുക.</p>
             </div>
 
+            <div class="mt-4 mb-4 p-4 bg-rose-50 rounded-2xl border border-rose-200">
+                <div class="flex items-center justify-between mb-2">
+                    <h4 class="font-bold text-xs text-rose-700 uppercase tracking-widest">App Update</h4>
+                    <span id="appVersionBadge" class="text-[10px] font-black px-2 py-0.5 bg-white text-rose-600 rounded-md border border-rose-200">v1.0.0</span>
+                </div>
+                <button id="checkUpdateBtn" onclick="checkForAppUpdate(true)" class="w-full py-2.5 bg-white border-2 border-rose-300 text-rose-700 rounded-xl font-black text-xs hover:bg-rose-100 flex items-center justify-center gap-2">
+                    <span>🔄</span> അപ്ഡേറ്റ് പരിശോധിക്കുക
+                </button>
+                <p id="updateCheckStatus" class="text-[10px] text-gray-500 font-medium mt-2 text-center hidden"></p>
+            </div>
+
             <button onclick="closeModal('settingsModal')" class="w-full py-3 bg-gray-100 text-gray-500 rounded-xl font-black">Close</button>
         </div>
     </div>
@@ -189,7 +200,28 @@
         </div>
     </div>
 
+    <div id="updateModal" class="modal px-4">
+        <div class="bg-white w-full max-w-xs rounded-3xl p-6 shadow-2xl text-center">
+            <div class="w-12 h-12 bg-rose-50 text-theme-600 rounded-2xl flex items-center justify-center mx-auto mb-3 text-2xl font-black">⬇</div>
+            <h3 class="font-black text-lg text-gray-800 mb-1">പുതിയ അപ്ഡേറ്റ് ലഭ്യമാണ്!</h3>
+            <p id="updateVersionText" class="text-xs text-rose-600 font-black mb-2"></p>
+            <p id="updateNotesText" class="text-xs text-gray-500 font-medium bg-gray-50 border border-gray-100 rounded-xl p-2.5 mb-4 max-h-24 overflow-y-auto whitespace-pre-line"></p>
+            <div id="updateProgressWrap" class="hidden mb-4 text-left">
+                <div class="w-full bg-gray-100 rounded-full h-2.5 overflow-hidden">
+                    <div id="updateProgressBar" class="bg-theme-600 h-2.5 rounded-full transition-all duration-150" style="width: 0%"></div>
+                </div>
+                <p id="updateProgressText" class="text-[11px] font-bold text-gray-600 mt-1.5 text-center">ഡൗൺലോഡ് ചെയ്യുന്നു... 0%</p>
+            </div>
+            <p id="updateErrorText" class="hidden text-[11px] font-bold text-red-600 bg-red-50 border border-red-100 rounded-xl p-2 mb-4"></p>
+            <div id="updateActions" class="flex gap-2">
+                <button id="updateLaterBtn" onclick="dismissUpdateModal()" class="w-1/2 py-3 bg-gray-100 text-gray-600 rounded-xl font-bold text-sm">പിന്നീട്</button>
+                <button id="updateConfirmBtn" onclick="startAppUpdate()" class="w-1/2 py-3 bg-theme-600 text-white rounded-xl font-black text-sm shadow-lg">OK</button>
+            </div>
+        </div>
+    </div>
+
     <script>
+        window.__APP_META__ = { version: "1.0.0", versionCode: 0, repo: "" };
         const commonBotToken = '7909722913:AAEQhIp7o5WhVSZUjgLYA8qAO25FPmj6s0o';
         let currentDate = new Date();
         let attendanceData = JSON.parse(localStorage.getItem('apollo_attendance') || '{}');
@@ -372,10 +404,15 @@
         function closeModal(id) { document.getElementById(id).classList.remove('active'); }
 
         function handleAndroidBack() {
+            const updateModal = document.getElementById('updateModal');
             const exitModal = document.getElementById('exitModal');
             const settingsModal = document.getElementById('settingsModal');
             const dayModal = document.getElementById('dayModal');
 
+            if (updateModal && updateModal.classList.contains('active')) {
+                if (!isUpdatingApk) closeModal('updateModal');
+                return 'handled';
+            }
             if (exitModal && exitModal.classList.contains('active')) {
                 closeModal('exitModal');
                 return 'handled';
@@ -407,6 +444,212 @@
             }
         }
 
+        let pendingUpdate = null;
+        let dismissedUpdateVersion = null;
+        let isUpdatingApk = false;
+
+        function getInstalledAppMeta() {
+            const fallback = window.__APP_META__ || { version: '1.0.0', versionCode: 0, repo: '' };
+            let version = fallback.version || '1.0.0';
+            let versionCode = Number(fallback.versionCode || 0);
+            const repo = (fallback.repo || '').trim();
+            try {
+                if (window.AndroidApp && typeof window.AndroidApp.getAppVersionName === 'function') {
+                    const nativeVer = String(window.AndroidApp.getAppVersionName() || '').trim();
+                    if (nativeVer) version = nativeVer;
+                }
+                if (window.AndroidApp && typeof window.AndroidApp.getAppVersionCode === 'function') {
+                    const nativeCode = Number(window.AndroidApp.getAppVersionCode());
+                    if (!Number.isNaN(nativeCode) && nativeCode > 0) versionCode = nativeCode;
+                }
+            } catch (e) {}
+            return { version, versionCode, repo };
+        }
+
+        function normalizeVersion(v) {
+            return String(v || '').trim().replace(/^v/i, '');
+        }
+
+        function compareVersions(a, b) {
+            const pa = normalizeVersion(a).split('.').map(n => parseInt(n, 10) || 0);
+            const pb = normalizeVersion(b).split('.').map(n => parseInt(n, 10) || 0);
+            const len = Math.max(pa.length, pb.length);
+            for (let i = 0; i < len; i++) {
+                const va = pa[i] || 0;
+                const vb = pb[i] || 0;
+                if (va > vb) return 1;
+                if (va < vb) return -1;
+            }
+            return 0;
+        }
+
+        function isValidGithubApkUrl(rawUrl) {
+            try {
+                const parsed = new URL(rawUrl);
+                const host = parsed.hostname.toLowerCase();
+                const allowedHost = host === 'github.com' || host.endsWith('.githubusercontent.com');
+                return parsed.protocol === 'https:' && allowedHost && parsed.pathname.toLowerCase().endsWith('.apk');
+            } catch (e) {
+                return false;
+            }
+        }
+
+        function setUpdateStatus(message, isError = false) {
+            const el = document.getElementById('updateCheckStatus');
+            if (!el) return;
+            if (!message) {
+                el.classList.add('hidden');
+                el.textContent = '';
+                return;
+            }
+            el.textContent = message;
+            el.className = `text-[10px] font-bold mt-2 text-center ${isError ? 'text-red-600' : 'text-emerald-700'}`;
+            el.classList.remove('hidden');
+        }
+
+        function showUpdateModal(updateInfo, currentVersion) {
+            pendingUpdate = updateInfo;
+            isUpdatingApk = false;
+            document.getElementById('updateVersionText').textContent = `v${normalizeVersion(currentVersion)} → v${normalizeVersion(updateInfo.version)}`;
+            const notesEl = document.getElementById('updateNotesText');
+            notesEl.textContent = updateInfo.notes || 'പുതിയ മെച്ചപ്പെടുത്തലുകളും ബഗ് പരിഹാരങ്ങളും.';
+            document.getElementById('updateProgressWrap').classList.add('hidden');
+            document.getElementById('updateProgressBar').style.width = '0%';
+            document.getElementById('updateErrorText').classList.add('hidden');
+            document.getElementById('updateErrorText').textContent = '';
+            document.getElementById('updateActions').classList.remove('hidden');
+            document.getElementById('updateConfirmBtn').disabled = false;
+            document.getElementById('updateLaterBtn').disabled = false;
+            document.getElementById('updateModal').classList.add('active');
+        }
+
+        function dismissUpdateModal() {
+            if (isUpdatingApk) return;
+            if (pendingUpdate) dismissedUpdateVersion = pendingUpdate.version;
+            closeModal('updateModal');
+        }
+
+        async function checkForAppUpdate(manual = false) {
+            const meta = getInstalledAppMeta();
+            const badge = document.getElementById('appVersionBadge');
+            if (badge) badge.textContent = `v${normalizeVersion(meta.version)}`;
+
+            if (!meta.repo || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(meta.repo)) {
+                if (manual) setUpdateStatus('GitHub റിലീസ് വിവരങ്ങൾ ഇതുവരെ ലിങ്ക് ചെയ്തിട്ടില്ല.', true);
+                return;
+            }
+
+            const btn = document.getElementById('checkUpdateBtn');
+            if (manual) {
+                if (btn) btn.disabled = true;
+                setUpdateStatus('അപ്ഡേറ്റ് പരിശോധിക്കുന്നു...');
+            }
+
+            try {
+                const res = await fetch(`https://api.github.com/repos/${meta.repo}/releases/latest`, {
+                    headers: { 'Accept': 'application/vnd.github+json' },
+                    cache: 'no-store'
+                });
+                if (!res.ok) {
+                    if (manual) {
+                        const errMsg = res.status === 404
+                            ? 'GitHub-ൽ റിലീസ് കണ്ടെത്തിയില്ല (റപ്പോ Public ആണെന്ന് ഉറപ്പാക്കുക).'
+                            : 'അപ്ഡേറ്റ് പരിശോധിക്കാൻ കഴിഞ്ഞില്ല.';
+                        setUpdateStatus(errMsg, true);
+                    }
+                    return;
+                }
+                const release = await res.json();
+                const latestVersion = normalizeVersion(release.tag_name || release.name || '');
+                if (!latestVersion) {
+                    if (manual) setUpdateStatus('ഏറ്റവും പുതിയ വേർഷൻ തന്നെയാണ് ഉപയോഗിക്കുന്നത്.');
+                    return;
+                }
+
+                const assets = Array.isArray(release.assets) ? release.assets : [];
+                const apkAsset =
+                    assets.find(a => a && typeof a.name === 'string' && a.name.toLowerCase() === 'apollo-tracker-pro.apk') ||
+                    assets.find(a => a && typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk'));
+
+                if (!apkAsset || !isValidGithubApkUrl(apkAsset.browser_download_url)) {
+                    if (manual) setUpdateStatus('റിലീസിൽ APK ഫയൽ ലഭ്യമല്ല.', true);
+                    return;
+                }
+
+                const isNewer = compareVersions(latestVersion, meta.version) > 0;
+                if (isNewer) {
+                    if (!manual && dismissedUpdateVersion === latestVersion) return;
+                    setUpdateStatus(`പുതിയ വേർഷൻ v${latestVersion} ലഭ്യമാണ്!`);
+                    showUpdateModal({
+                        version: latestVersion,
+                        downloadUrl: apkAsset.browser_download_url,
+                        notes: String(release.body || '').trim()
+                    }, meta.version);
+                } else if (manual) {
+                    setUpdateStatus(`നിങ്ങൾ ഏറ്റവും പുതിയ വേർഷൻ (v${normalizeVersion(meta.version)}) ആണ് ഉപയോഗിക്കുന്നത്.`);
+                }
+            } catch (err) {
+                if (manual) setUpdateStatus('ഇന്റർനെറ്റ് കണക്ഷൻ പരിശോധിക്കുക.', true);
+            } finally {
+                if (manual && btn) btn.disabled = false;
+            }
+        }
+
+        function startAppUpdate() {
+            if (!pendingUpdate || isUpdatingApk) return;
+            if (!isValidGithubApkUrl(pendingUpdate.downloadUrl)) {
+                window.onUpdateError('സുരക്ഷിതമല്ലാത്ത ഡൗൺലോഡ് ലിങ്ക്.');
+                return;
+            }
+
+            if (window.AndroidApp && typeof window.AndroidApp.downloadAndInstallUpdate === 'function') {
+                isUpdatingApk = true;
+                document.getElementById('updateErrorText').classList.add('hidden');
+                document.getElementById('updateProgressWrap').classList.remove('hidden');
+                document.getElementById('updateProgressBar').style.width = '0%';
+                document.getElementById('updateProgressText').textContent = 'ഡൗൺലോഡ് ആരംഭിക്കുന്നു...';
+                document.getElementById('updateConfirmBtn').disabled = true;
+                document.getElementById('updateLaterBtn').disabled = true;
+                window.AndroidApp.downloadAndInstallUpdate(pendingUpdate.downloadUrl, pendingUpdate.version);
+            } else {
+                const a = document.createElement('a');
+                a.href = pendingUpdate.downloadUrl;
+                a.rel = 'noopener noreferrer';
+                a.download = `Apollo-Tracker-Pro-v${pendingUpdate.version}.apk`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                closeModal('updateModal');
+            }
+        }
+
+        window.onUpdateProgress = function(percent, statusText) {
+            const p = Math.max(0, Math.min(100, Number(percent) || 0));
+            const bar = document.getElementById('updateProgressBar');
+            const text = document.getElementById('updateProgressText');
+            document.getElementById('updateProgressWrap').classList.remove('hidden');
+            if (bar) bar.style.width = `${p}%`;
+            if (text) text.textContent = statusText || `ഡൗൺലോഡ് ചെയ്യുന്നു... ${p}%`;
+        };
+
+        window.onUpdateReady = function(message) {
+            isUpdatingApk = false;
+            document.getElementById('updateProgressBar').style.width = '100%';
+            document.getElementById('updateProgressText').textContent = message || 'ഇൻസ്റ്റാളർ തുറക്കുന്നു...';
+            document.getElementById('updateConfirmBtn').disabled = false;
+            document.getElementById('updateLaterBtn').disabled = false;
+        };
+
+        window.onUpdateError = function(msg) {
+            isUpdatingApk = false;
+            document.getElementById('updateProgressWrap').classList.add('hidden');
+            const errEl = document.getElementById('updateErrorText');
+            errEl.textContent = msg || 'അപ്ഡേറ്റ് ഡൗൺലോഡ് ചെയ്യാൻ കഴിഞ്ഞില്ല.';
+            errEl.classList.remove('hidden');
+            document.getElementById('updateConfirmBtn').disabled = false;
+            document.getElementById('updateLaterBtn').disabled = false;
+        };
+
         (function initSwipe() {
             let touchStartX = 0;
             let touchStartY = 0;
@@ -425,7 +668,9 @@
 
             function isAnyModalActive() {
                 return document.getElementById('settingsModal').classList.contains('active') ||
-                       document.getElementById('dayModal').classList.contains('active');
+                       document.getElementById('dayModal').classList.contains('active') ||
+                       document.getElementById('exitModal').classList.contains('active') ||
+                       document.getElementById('updateModal').classList.contains('active');
             }
 
             swipeZone.addEventListener('touchstart', (e) => {
@@ -466,6 +711,10 @@
             renderCalendar();
             document.getElementById('userChatId').value = localStorage.getItem('apollo_chat_id') || '';
             checkAutoBackup();
+            const meta = getInstalledAppMeta();
+            const badge = document.getElementById('appVersionBadge');
+            if (badge) badge.textContent = `v${normalizeVersion(meta.version)}`;
+            setTimeout(() => checkForAppUpdate(false), 1500);
         };
     </script>
 </body>
