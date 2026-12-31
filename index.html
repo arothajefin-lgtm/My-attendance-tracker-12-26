@@ -4,67 +4,19 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes, viewport-fit=cover">
     <meta name="theme-color" content="#ffffff">
-    <title>Apollo Tracker Pro · Swipe Months</title>
+    <title>Attendance Tracker</title>
     <link rel="icon" type="image/png" href="/icon.png">
     <link rel="apple-touch-icon" href="/icon.png">
-
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    colors: {
-                        theme: {
-                            50: 'var(--th-50, #fff1f2)',
-                            500: 'var(--th-500, #f43f5e)',
-                            600: 'var(--th-600, #e11d48)'
-                        }
-                    }
-                }
-            }
-        }
-    </script>
-
-    <link rel="manifest" href="data:application/manifest+json,{%22name%22:%22Apollo%20Tracker%22,%22short_name%22:%22Apollo%22,%22start_url%22:%22.%22,%22display%22:%22standalone%22,%22background_color%22:%22%23ffffff%22,%22theme_color%22:%22%23e11d48%22}">
-
-    <style>
-        :root { --th-50: #fff1f2; --th-500: #f43f5e; --th-600: #e11d48; }
-        [data-theme="blue"] { --th-50: #eff6ff; --th-500: #3b82f6; --th-600: #2563eb; }
-        [data-theme="green"] { --th-50: #f0fdf4; --th-500: #22c55e; --th-600: #16a34a; }
-        [data-theme="purple"] { --th-50: #faf5ff; --th-500: #a855f7; --th-600: #9333ea; }
-        [data-theme="orange"] { --th-50: #fff7ed; --th-500: #f97316; --th-600: #ea580c; }
-
-        body {
-            font-family: system-ui, -apple-system, sans-serif;
-            background-color: #f3f4f6;
-            color: #1f2937;
-            -webkit-tap-highlight-color: transparent;
-        }
-      .shift-a { background-color: #dcfce7!important; color: #15803d!important; border: 2.5px solid #15803d!important; }
-      .shift-b { background-color: #dbeafe!important; color: #1d4ed8!important; border: 2.5px solid #1d4ed8!important; }
-      .shift-c { background-color: #fef9c3!important; color: #a16207!important; border: 2.5px solid #a16207!important; }
-      .shift-g { background-color: #ccfbf1!important; color: #0f766e!important; border: 2.5px solid #0f766e!important; }
-      .shift-off { background-color: #f3f4f6!important; color: #4b5563!important; border: 2.5px solid #4b5563!important; }
-      .shift-leave { background-color: #fee2e2!important; color: #b91c1c!important; border: 2.5px solid #b91c1c!important; }
-      .shift-holiday { background-color: #f5f3ff!important; color: #6d28d9!important; border: 2.5px solid #6d28d9!important; }
-      .shift-layoff { background-color: #ffedd5!important; color: #c2410c!important; border: 2.5px solid #ea580c!important; }
-      .calendar-day { aspect-ratio: 1 / 1.2; display: flex; flex-direction: column; align-items: center; justify-content: center; background: white; border: 1px solid #e5e7eb; cursor: pointer; border-radius: 14px; margin: 2px; position: relative; transition: all 0.1s ease; }
-      .ot-label { position: absolute; top: 2px; right: 4px; color: #ea580c; font-size: 8px; font-weight: 900; }
-      .shift-tag { font-size: 9px; font-weight: 900; margin-top: 2px; text-transform: uppercase; }
-      .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); justify-content: center; align-items: center; z-index: 50; backdrop-filter: blur(4px); }
-      .modal.active { display: flex; }
-      .swipe-hint-icon { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.6); backdrop-filter: blur(12px); color: white; font-size: 11px; padding: 6px 14px; border-radius: 40px; pointer-events: none; z-index: 45; font-weight: 500; letter-spacing: 0.5px; opacity: 0; transition: opacity 0.3s; white-space: nowrap; }
-      .swipe-hint-icon.show { opacity: 0.8; }
-      .swipe-calendar-area { touch-action: pan-y pinch-zoom; }
-    </style>
+    <link rel="manifest" href="data:application/manifest+json,{%22name%22:%22Attendance%20Tracker%22,%22short_name%22:%22Attendance%22,%22start_url%22:%22.%22,%22display%22:%22standalone%22,%22background_color%22:%22%23ffffff%22,%22theme_color%22:%22%23e11d48%22}">
+    <link rel="stylesheet" href="/src/styles.css">
 </head>
 <body class="pb-10">
 
     <header class="bg-white p-4 shadow-sm flex justify-between items-center sticky top-0 z-40">
         <div class="flex items-center gap-2">
-            <img src="/icon.png" alt="Apollo Tyres" class="w-9 h-9 rounded-lg shadow-lg object-cover">
+            <img src="/icon.png" alt="Attendance Tracker" class="w-9 h-9 rounded-lg shadow-lg object-cover">
             <div>
-                <h1 class="font-extrabold text-gray-800 leading-none">Apollo Tyres</h1>
+                <h1 class="font-extrabold text-gray-800 leading-none">Attendance Tracker</h1>
                 <p class="text-xs text-gray-400 font-bold uppercase tracking-tighter">shift marker</p>
             </div>
         </div>
@@ -360,18 +312,30 @@
 
         async function backupToTelegram() {
             const id = localStorage.getItem('apollo_chat_id'); if(!id) return alert("ID Missing!");
+            if (!navigator.onLine) {
+                alert("ഇന്റർനെറ്റ് ഇല്ല! ബാക്കപ്പ് ചെയ്യാൻ ഇന്റർനെറ്റ് ഓൺ ചെയ്യുക.");
+                return false;
+            }
             const fileHTML = `<!DOCTYPE html><html><body><div id="dataStore" style="display:none;">${JSON.stringify({attendance: JSON.stringify(attendanceData), chatId: id})}</div></body></html>`;
-            const formData = new FormData(); formData.append('chat_id', id); formData.append('document', new Blob([fileHTML], {type:'text/html'}), `Apollo_Backup.html`);
-            const res = await fetch(`https://api.telegram.org/bot${commonBotToken}/sendDocument`, {method:'POST', body:formData});
-            if(res.ok) {
-                localStorage.setItem('apollo_last_backup', Date.now().toString());
-                return true;
-            } else {
+            const formData = new FormData(); formData.append('chat_id', id); formData.append('document', new Blob([fileHTML], {type:'text/html'}), `Attendance_Backup.html`);
+            try {
+                const res = await fetch(`https://api.telegram.org/bot${commonBotToken}/sendDocument`, {method:'POST', body:formData});
+                if(res.ok) {
+                    localStorage.setItem('apollo_last_backup', Date.now().toString());
+                    alert("✅ Backup Telegram-ലേക്ക് അയച്ചു!");
+                    return true;
+                } else {
+                    alert("❌ Backup അയക്കാൻ കഴിഞ്ഞില്ല.");
+                    return false;
+                }
+            } catch (e) {
+                alert("❌ ഇന്റർനെറ്റ് കണക്ഷൻ പരിശോധിക്കുക.");
                 return false;
             }
         }
 
         async function checkAutoBackup(force = false) {
+            if (!navigator.onLine) return;
             const id = localStorage.getItem('apollo_chat_id');
             if (!id) return;
             const lastBackup = localStorage.getItem('apollo_last_backup');
@@ -379,15 +343,14 @@
             const fiveDaysInMs = 5 * 24 * 60 * 60 * 1000;
             if (force || !lastBackup || (now - parseInt(lastBackup)) >= fiveDaysInMs) {
                 const fileHTML = `<!DOCTYPE html><html><body><div id="dataStore" style="display:none;">${JSON.stringify({attendance: JSON.stringify(attendanceData), chatId: id})}</div></body></html>`;
-                const formData = new FormData(); formData.append('chat_id', id); formData.append('document', new Blob([fileHTML], {type:'text/html'}), `Apollo_Auto_Backup.html`);
+                const formData = new FormData(); formData.append('chat_id', id); formData.append('document', new Blob([fileHTML], {type:'text/html'}), `Attendance_Auto_Backup.html`);
                 try {
                     const res = await fetch(`https://api.telegram.org/bot${commonBotToken}/sendDocument`, {method:'POST', body:formData});
                     if (res.ok) {
                         localStorage.setItem('apollo_last_backup', now.toString());
-                        console.log("Automatic backup sent successfully.");
                     }
                 } catch (e) {
-                    console.error("Auto backup failed", e);
+                    // Offline or unreachable — retry next time online
                 }
             }
         }
@@ -539,6 +502,11 @@
                 return;
             }
 
+            if (!navigator.onLine) {
+                if (manual) setUpdateStatus('ഓഫ്‌ലൈൻ ആണ് — അപ്ഡേറ്റ് പരിശോധിക്കാൻ ഇന്റർനെറ്റ് ഓൺ ചെയ്യുക.', true);
+                return;
+            }
+
             const btn = document.getElementById('checkUpdateBtn');
             if (manual) {
                 if (btn) btn.disabled = true;
@@ -568,6 +536,7 @@
 
                 const assets = Array.isArray(release.assets) ? release.assets : [];
                 const apkAsset =
+                    assets.find(a => a && typeof a.name === 'string' && a.name.toLowerCase() === 'attendance-tracker.apk') ||
                     assets.find(a => a && typeof a.name === 'string' && a.name.toLowerCase() === 'apollo-tracker-pro.apk') ||
                     assets.find(a => a && typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk'));
 
@@ -615,7 +584,7 @@
                 const a = document.createElement('a');
                 a.href = pendingUpdate.downloadUrl;
                 a.rel = 'noopener noreferrer';
-                a.download = `Apollo-Tracker-Pro-v${pendingUpdate.version}.apk`;
+                a.download = `Attendance-Tracker-v${pendingUpdate.version}.apk`;
                 document.body.appendChild(a);
                 a.click();
                 a.remove();

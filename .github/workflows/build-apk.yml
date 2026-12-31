@@ -369,7 +369,7 @@ jobs:
                                   conn.setInstanceFollowRedirects(false);
                                   conn.setConnectTimeout(20000);
                                   conn.setReadTimeout(30000);
-                                  conn.setRequestProperty("User-Agent", "ApolloTrackerPro-Updater");
+                                  conn.setRequestProperty("User-Agent", "AttendanceTracker-Updater");
                                   conn.connect();
 
                                   int code = conn.getResponseCode();
@@ -412,7 +412,7 @@ jobs:
                                   notifyUpdateError("അപ്ഡേറ്റ് ഫോൾഡർ തയ്യാറാക്കാൻ കഴിഞ്ഞില്ല.");
                                   return;
                               }
-                              File apkFile = new File(updateDir, "Apollo-Tracker-Pro.apk");
+                              File apkFile = new File(updateDir, "Attendance-Tracker.apk");
                               if (apkFile.exists()) {
                                   apkFile.delete();
                               }
@@ -559,13 +559,13 @@ jobs:
           ./gradlew assembleRelease
 
       - name: Rename Release APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk Apollo-Tracker-Pro.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk Attendance-Tracker.apk
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Apollo-Tracker-Pro-Release-APK
-          path: Apollo-Tracker-Pro.apk
+          name: Attendance-Tracker-Release-APK
+          path: Attendance-Tracker.apk
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -574,11 +574,11 @@ jobs:
         run: |
           COMMIT_MSG="$(git log -1 --pretty=%s)"
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
-            gh release upload "${RELEASE_TAG}" Apollo-Tracker-Pro.apk --clobber
+            gh release upload "${RELEASE_TAG}" Attendance-Tracker.apk --clobber
           else
-            gh release create "${RELEASE_TAG}" Apollo-Tracker-Pro.apk \
+            gh release create "${RELEASE_TAG}" Attendance-Tracker.apk \
               --target "${{ github.sha }}" \
-              --title "Apollo Tracker Pro ${RELEASE_TAG}" \
+              --title "Attendance Tracker ${RELEASE_TAG}" \
               --notes "${COMMIT_MSG}" \
               --latest
           fi

@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-theme-50: var(--th-50);
+  --color-theme-500: var(--th-500);
+  --color-theme-600: var(--th-600);
+}
+
+:root {
+  --th-50: #fff1f2;
+  --th-500: #f43f5e;
+  --th-600: #e11d48;
+}
+[data-theme="blue"] {
+  --th-50: #eff6ff;
+  --th-500: #3b82f6;
+  --th-600: #2563eb;
+}
+[data-theme="green"] {
+  --th-50: #f0fdf4;
+  --th-500: #22c55e;
+  --th-600: #16a34a;
+}
+[data-theme="purple"] {
+  --th-50: #faf5ff;
+  --th-500: #a855f7;
+  --th-600: #9333ea;
+}
+[data-theme="orange"] {
+  --th-50: #fff7ed;
+  --th-500: #f97316;
+  --th-600: #ea580c;
+}
+
+body {
+  font-family: system-ui, -apple-system, sans-serif;
+  background-color: #f3f4f6;
+  color: #1f2937;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.shift-a { background-color: #dcfce7 !important; color: #15803d !important; border: 2.5px solid #15803d !important; }
+.shift-b { background-color: #dbeafe !important; color: #1d4ed8 !important; border: 2.5px solid #1d4ed8 !important; }
+.shift-c { background-color: #fef9c3 !important; color: #a16207 !important; border: 2.5px solid #a16207 !important; }
+.shift-g { background-color: #ccfbf1 !important; color: #0f766e !important; border: 2.5px solid #0f766e !important; }
+.shift-off { background-color: #f3f4f6 !important; color: #4b5563 !important; border: 2.5px solid #4b5563 !important; }
+.shift-leave { background-color: #fee2e2 !important; color: #b91c1c !important; border: 2.5px solid #b91c1c !important; }
+.shift-holiday { background-color: #f5f3ff !important; color: #6d28d9 !important; border: 2.5px solid #6d28d9 !important; }
+.shift-layoff { background-color: #ffedd5 !important; color: #c2410c !important; border: 2.5px solid #ea580c !important; }
+
+.calendar-day {
+  aspect-ratio: 1 / 1.2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: white;
+  border: 1px solid #e5e7eb;
+  cursor: pointer;
+  border-radius: 14px;
+  margin: 2px;
+  position: relative;
+  transition: all 0.1s ease;
+}
+
+.ot-label {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  color: #ea580c;
+  font-size: 8px;
+  font-weight: 900;
+}
+
+.shift-tag {
+  font-size: 9px;
+  font-weight: 900;
+  margin-top: 2px;
+  text-transform: uppercase;
+}
+
+.modal {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  justify-content: center;
+  align-items: center;
+  z-index: 50;
+  backdrop-filter: blur(4px);
+}
+
+.modal.active {
+  display: flex;
+}
+
+.swipe-hint-icon {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(12px);
+  color: white;
+  font-size: 11px;
+  padding: 6px 14px;
+  border-radius: 40px;
+  pointer-events: none;
+  z-index: 45;
+  font-weight: 500;
+  letter-spacing: 0.5px;
+  opacity: 0;
+  transition: opacity 0.3s;
+  white-space: nowrap;
+}
+
+.swipe-hint-icon.show {
+  opacity: 0.8;
+}
+
+.swipe-calendar-area {
+  touch-action: pan-y pinch-zoom;
+}
