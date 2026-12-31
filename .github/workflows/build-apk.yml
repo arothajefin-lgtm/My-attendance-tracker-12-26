@@ -2,8 +2,8 @@ name: Build Release Android APK
 
 on:
   push:
-    tags-ignore:
-      - 'v*'
+    branches:
+      - '**'
   workflow_dispatch:
 
 permissions:
@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   build-apk:
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
 
     steps:
