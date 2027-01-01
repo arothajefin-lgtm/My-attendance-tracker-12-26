@@ -188,12 +188,14 @@
             document.getElementById('monthDisplay').innerText = `${monthsML[month]} ${year}`;
             grid.innerHTML = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d => `<div class="font-black text-gray-400 py-2 uppercase">${d}</div>`).join('');
             const first = new Date(year, month, 1).getDay(), days = new Date(year, month + 1, 0).getDate();
+            const now = new Date();
+            const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
             for (let i = 0; i < first; i++) grid.appendChild(document.createElement('div'));
             for (let d = 1; d <= days; d++) {
                 const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
                 let data = attendanceData[key];
                 const el = document.createElement('div');
-                el.className = `calendar-day ${data? 'shift-' + data.shift.toLowerCase() : ''}`;
+                el.className = `calendar-day ${data? 'shift-' + data.shift.toLowerCase() : ''} ${key === todayKey ? 'today-highlight' : ''}`;
                 let label = data? (data.shift === 'LEAVE'? 'L' : data.shift === 'HOLIDAY'? 'HD' : data.shift === 'LAYOFF'? 'LO' : data.shift) : '';
                 let hasOt = data && (data.ot === true || (typeof data.ot === 'string' && data.ot.length > 0));
                 let hasNote = data && data.note && data.note.trim().length > 0;
